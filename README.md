@@ -1,0 +1,135 @@
+![WelcomeMate, a Discord welcome bot in plain PHP](docs/banner.png)
+
+# WelcomeMate
+
+[![Tests](https://github.com/AmrBedir/WelcomeMate/actions/workflows/tests.yml/badge.svg)](https://github.com/AmrBedir/WelcomeMate/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-FFB454)](LICENSE)
+![PHP 8.2+](https://img.shields.io/badge/PHP-8.2%2B-777BB4)
+
+A Discord bot you host yourself. It greets new members with a picture, gives them a role, posts your rules with an accept button, and lets people pick their own roles. It is plain PHP and MySQL, and it is built to run on cheap shared hosting with nothing but a cron job.
+
+[اقرأ بالعربية](README.ar.md)
+
+## What it does
+
+![Examples of the welcome, rules, role and goodbye messages](docs/messages.png)
+
+*Illustration of the bot's messages. The welcome picture is real output.*
+
+- **Welcome message** with a picture showing the member's avatar, name and number. The squares spell the member number in binary.
+- **Automatic role** for every new member.
+- **Rules** with an accept button that gives a role.
+- **Role buttons**, up to 10, that members press to add or remove a role.
+- **Private message** to new members, and a **goodbye** message.
+- **Many servers** from one copy, each with its own settings.
+
+## Install
+
+You need PHP 8.2 or newer (curl, gd, mbstring, pdo_mysql), Composer, and MySQL or MariaDB.
+
+### 1. Create the bot in Discord
+
+1. Open the [Discord Developer Portal](https://discord.com/developers/applications) and create an application.
+2. Under **Bot**, copy the token and turn on **Server Members Intent**.
+3. Under **OAuth2 > URL Generator**, choose the scopes `bot` and `applications.commands`, and the permissions **View Channels**, **Send Messages**, **Embed Links**, **Attach Files** and **Manage Roles**.
+4. Open the generated link and add the bot to your server.
+
+### 2. Get the code
+
+Put it outside your public web folder if you can.
+
+```bash
+git clone https://github.com/AmrBedir/WelcomeMate.git
+cd WelcomeMate
+composer install --no-dev
+cp .env.example .env
+```
+
+Fill in `.env`, then import `schema.sql` into your database.
+
+### 3. Check it
+
+```bash
+php bot.php --check
+```
+
+This tests the token, the database and the picture without going online.
+
+### 4. Keep it running
+
+**Shared hosting:** add a cron job that runs every minute.
+
+```cron
+* * * * * /usr/bin/php /path/to/WelcomeMate/bot.php
+```
+
+If the bot is already running, the extra start exits at once. Many hosts kill cron jobs after 30 minutes, so the bot leaves cleanly after 29m45s and cron starts it again within a minute. Anyone who joined in between is welcomed when it returns. Change the time with `RUN_SECONDS` in `.env`.
+
+**VPS:** set `RUN_SECONDS=0` and use a systemd service.
+
+```ini
+[Service]
+ExecStart=/usr/bin/php /path/to/WelcomeMate/bot.php --now
+Restart=always
+RestartSec=30
+User=welcomemate
+
+[Install]
+WantedBy=multi-user.target
+```
+
+## Commands
+
+Everything is under `/welcome`. By default only members with **Manage Server** can use it.
+
+| Command | What it does |
+|---|---|
+| `/welcome setup` or `status` | Show the current settings |
+| `/welcome channel` | Choose the welcome channel and turn welcomes on |
+| `/welcome message` | Change the welcome text |
+| `/welcome card` | Turn the picture on or off |
+| `/welcome test` | Send a sample to the welcome channel |
+| `/welcome enable` or `disable` | Turn welcomes on or off |
+| `/welcome autorole` | Role for new members. Leave empty to turn off |
+| `/welcome rules` | Post the rules with an accept button |
+| `/welcome roles` | Post role buttons |
+| `/welcome dm` | Private message for new members. Leave empty to turn off |
+| `/welcome goodbye` | Message when someone leaves. Leave empty to turn off |
+
+Texts can use `{user}`, `{username}`, `{server}` and `{count}`. Type `\n` for a new line.
+
+## Safety
+
+- The bot refuses to hand out roles with moderator or admin permissions, and checks again each time.
+- An admin can only set up roles they could already give by hand.
+- Its messages never ping `@everyone`, `@here` or a role.
+- Command replies are visible only to the person who ran the command.
+- The included `.htaccess` blocks web access on Apache and LiteSpeed. On nginx, keep the folder outside the web root.
+
+## What it stores
+
+The database holds each server's ID, name and settings. `storage/` holds a week of logs and hashed records of the last 200 joins, so nobody is welcomed twice. Avatars are downloaded to draw the picture and are not saved. Logs can contain Discord IDs inside error messages.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| Bot is offline | Run `php bot.php --check`, then read `storage/bot-DATE.log` |
+| It connects but nobody is welcomed | Turn on **Server Members Intent**, then run `/welcome status` |
+| "I need the Manage Roles permission" | Give it to the bot's role in **Server Settings > Roles** |
+| "Move my role above ..." | Drag the bot's role above the roles it gives |
+| It will not restart after a crash | It waits 5 minutes from the last start. Use `php bot.php --now` to skip that |
+| A name looks shortened or missing on the picture | The picture font covers Latin letters. The message text supports every language |
+
+## Development
+
+```bash
+composer install
+composer test
+```
+
+`src/` holds the logic and is tested without Discord. `bot.php` connects it to the live gateway. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE), made by [Amr Bedir](https://github.com/AmrBedir). Built on [DiscordPHP](https://github.com/discord-php/DiscordPHP). The IBM Plex Sans font is under the [SIL Open Font License](fonts/OFL.txt). Not affiliated with Discord.

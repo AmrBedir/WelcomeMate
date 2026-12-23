@@ -1,0 +1,12 @@
+name: Bug report
+description: Something does not work as described
+labels: [bug]
+body:
+  - type: textarea
+    attributes: { label: What happened, description: What you did and what you expected instead }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: Log lines, description: "From storage/bot-DATE.log. Remove tokens, passwords and member IDs first.", render: text }
+  - type: input
+    attributes: { label: PHP version and host, placeholder: "PHP 8.3, shared hosting with cron" }
+    validations: { required: true }

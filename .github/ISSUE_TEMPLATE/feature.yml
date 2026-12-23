@@ -1,0 +1,7 @@
+name: Feature idea
+description: Suggest something new
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes: { label: What should it do, description: The problem it solves for your server }
+    validations: { required: true }

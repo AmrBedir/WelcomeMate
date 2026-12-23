@@ -1,0 +1,4 @@
+# If this folder ends up inside a public web folder, nothing in it is served.
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
