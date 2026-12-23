@@ -42,6 +42,7 @@ class Settings
     private const FIELDS = [
         'welcome_enabled', 'welcome_channel_id', 'welcome_message', 'card_enabled',
         'auto_role_id', 'goodbye_channel_id', 'goodbye_message', 'dm_message',
+        'birthday_channel_id',
     ];
 
     /** @param Closure(): PDO $connect */
@@ -96,6 +97,33 @@ class Settings
             throw new InvalidArgumentException('Invalid setting field.');
         }
         $this->run("UPDATE guild_settings SET {$field} = ? WHERE guild_id = ?", [$value, $guildId]);
+    }
+
+    /** All birthdays saved in one server. */
+    public function birthdays(string $guildId): array
+    {
+        return $this->run('SELECT * FROM birthdays WHERE guild_id = ?', [$guildId])->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /** Changing the date keeps last_year, so nobody gets two greetings in one year. */
+    public function saveBirthday(string $guildId, string $userId, int $day, int $month): void
+    {
+        $known = array_column($this->birthdays($guildId), null, 'user_id');
+        if (isset($known[$userId])) {
+            $this->run('UPDATE birthdays SET day = ?, month = ? WHERE guild_id = ? AND user_id = ?', [$day, $month, $guildId, $userId]);
+        } else {
+            $this->run('INSERT INTO birthdays (guild_id, user_id, day, month, last_year) VALUES (?, ?, ?, ?, 0)', [$guildId, $userId, $day, $month]);
+        }
+    }
+
+    public function removeBirthday(string $guildId, string $userId): void
+    {
+        $this->run('DELETE FROM birthdays WHERE guild_id = ? AND user_id = ?', [$guildId, $userId]);
+    }
+
+    public function birthdayAnnounced(string $guildId, string $userId, int $year): void
+    {
+        $this->run('UPDATE birthdays SET last_year = ? WHERE guild_id = ? AND user_id = ?', [$year, $guildId, $userId]);
     }
 }
 
@@ -352,6 +380,9 @@ function welcomeCommand(): array
             $sub('dm', 'Private message for new members. Leave empty to turn off', [
                 ['name' => 'text', 'description' => 'Use {username}, {server}, {count}, and \\n for a new line', 'type' => 3, 'max_length' => 1000],
             ]),
+            $sub('birthdays', 'Channel for birthday greetings. Leave empty to turn off', [
+                ['name' => 'channel', 'description' => 'Where to send them', 'type' => 7, 'channel_types' => [0, 5]],
+            ]),
             $sub('goodbye', 'Message when a member leaves. Leave empty to turn off', [
                 ['name' => 'channel', 'description' => 'Where to send it', 'type' => 7, 'channel_types' => [0, 5]],
                 ['name' => 'text', 'description' => 'Use {username}, {server}, {count}', 'type' => 3, 'max_length' => 1000],
@@ -382,7 +413,7 @@ function discordApi(string $method, string $path, string $token, ?array $payload
         CURLOPT_HTTPHEADER => [
             'Authorization: Bot ' . $token,
             'Content-Type: application/json',
-            'User-Agent: DiscordBot (https://github.com/AmrBedir/WelcomeMate, 1.1)',
+            'User-Agent: DiscordBot (https://github.com/AmrBedir/WelcomeMate, 1.2)',
         ],
         CURLOPT_TIMEOUT => 8,
         CURLOPT_CONNECTTIMEOUT => 3,

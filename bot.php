@@ -18,6 +18,7 @@ require __DIR__ . '/vendor/autoload.php';
 require __DIR__ . '/src/lib.php';
 require __DIR__ . '/src/commands.php';
 require __DIR__ . '/src/card.php';
+require __DIR__ . '/src/extras.php';
 
 use Discord\Builders\MessageBuilder;
 use Discord\Discord;
@@ -62,8 +63,8 @@ if (in_array('--check', $argv, true)) {
         echo 'Bot OK: ', discordApi('GET', '/users/@me', $token)['username'], "\n";
         foreach (discordApi('GET', '/users/@me/guilds', $token) as $g) {
             $row = $settings->get($g['id']);
-            if ($row && !array_key_exists('card_enabled', $row)) {
-                throw new RuntimeException('The guild_settings table is missing columns. Import schema.sql into an empty database.');
+            if ($row && !array_key_exists('birthday_channel_id', $row)) {
+                throw new RuntimeException('The database is from an older version. Import upgrade-1.2.sql.');
             }
             discordApi('GET', "/guilds/{$g['id']}/members?limit=1", $token);
             echo "Server OK: {$g['name']}, welcome ", ($row['welcome_enabled'] ?? 0) ? 'on' : 'off',
@@ -76,6 +77,11 @@ if (in_array('--check', $argv, true)) {
         exit(1);
     }
 }
+
+$words = words(pick($env, ['LANGUAGE'], 'en'));
+$timezone = new DateTimeZone(pick($env, ['TIMEZONE'], 'UTC'));
+$birthdayHour = (int) pick($env, ['BIRTHDAY_HOUR'], '10');
+$now = fn (): DateTimeImmutable => new DateTimeImmutable('now', $timezone);
 
 // Outage alerts go out as a private message. Extra cron starts send them, so they work while the bot itself is down.
 $alertUser = pick($env, ['ALERT_USER_ID']);
@@ -189,7 +195,7 @@ $welcomeMessage = function (Discord $discord, array $row, $guild, array $m) use 
 };
 
 $discord->on('init', function (Discord $discord) use (
-    $settings, $state, $logger, $commands, $api, $reply, $welcomeMessage, $appId, $previousAlive, $loop, $connection, $outage, $alert
+    $settings, $state, $logger, $commands, $api, $reply, $welcomeMessage, $appId, $previousAlive, $loop, $connection, $outage, $alert, $words, $now, $birthdayHour
 ): void {
     $http = $discord->getHttpClient();
     $failed = fn (string $what) => fn (Throwable $e) => $logger->warning("{$what}: " . $e->getMessage());
@@ -330,6 +336,113 @@ $discord->on('init', function (Discord $discord) use (
         }
     });
 
+    $discord->listenCommand($words['birthday'], function (Interaction $interaction) use ($settings, $words, $now, $reply, $logger) {
+        try {
+            $options = readOptions($interaction->data->options ?? []);
+            return $reply($interaction, handleBirthday(
+                $settings, $words, (string) $interaction->guild_id, (string) $interaction->user->id, $options, $now()
+            ));
+        } catch (Throwable $e) {
+            $logger->error('Birthday command failed: ' . $e->getMessage());
+            return $reply($interaction, '❌');
+        }
+    });
+
+    $discord->listenCommand($words['pick'], function (Interaction $interaction) use ($discord, $api, $words, $reply, $logger) {
+        try {
+            $given = [];
+            foreach ($interaction->data->options ?? [] as $option) {
+                $given[(string) $option->name] = (string) $option->value;
+            }
+            $guild = $discord->guilds->get('id', (string) $interaction->guild_id);
+            $choices = splitChoices($given[$words['choices']] ?? '');
+            $people = $choices === [];
+            if ($people) {
+                // Whoever is in the same voice channel, or else the whole server. Bots are left out.
+                $humans = [];
+                foreach ($api('GET', "/guilds/{$guild->id}/members?limit=1000") as $m) {
+                    if (!($m['user']['bot'] ?? false)) {
+                        $humans[] = (string) $m['user']['id'];
+                    }
+                }
+                $voice = [];
+                foreach ($guild->voice_states as $state) {
+                    $voice[(string) $state->user_id] = (string) $state->channel_id;
+                }
+                $room = $voice[(string) $interaction->user->id] ?? '';
+                $together = $room === '' ? [] : array_values(array_filter($humans, fn (string $id): bool => ($voice[$id] ?? '') === $room));
+                $choices = count($together) > 1 ? $together : $humans;
+            }
+            if (count($choices) < 2) {
+                return $reply($interaction, $words['too few']);
+            }
+            $winner = $choices[random_int(0, count($choices) - 1)];
+            $question = trim($given[$words['question']] ?? '');
+            return $interaction->respondWithMessage(MessageBuilder::new()
+                ->setContent('🎲 ' . ($question === '' ? '' : "{$question}\n") . '👉 ' . ($people ? "<@{$winner}>" : "**{$winner}**"))
+                ->setAllowedMentions($people ? onlyMention($winner) : onlyMention()));
+        } catch (Throwable $e) {
+            $logger->error('Pick failed: ' . $e->getMessage());
+            return $reply($interaction, '❌');
+        }
+    });
+
+    // Birthday greetings, checked every minute.
+    $greet = function () use ($discord, $settings, $words, $now, $birthdayHour, $api, $logger): void {
+        foreach ($discord->guilds as $guild) {
+            $guildId = (string) $guild->id;
+            try {
+                $row = $settings->get($guildId);
+                if (empty($row['birthday_channel_id'])) {
+                    continue;
+                }
+                foreach (birthdaysDue($settings->birthdays($guildId), $now(), $birthdayHour) as $b) {
+                    $year = (int) $now()->format('Y');
+                    try {
+                        $member = $api('GET', "/guilds/{$guildId}/members/{$b['user_id']}");
+                    } catch (Throwable $e) {
+                        if (str_contains($e->getMessage(), 'HTTP 404')) { // left the server
+                            $settings->removeBirthday($guildId, $b['user_id']);
+                            continue;
+                        }
+                        throw $e;
+                    }
+                    $channel = $guild->channels->get('id', (string) $row['birthday_channel_id']);
+                    if (!$channel) {
+                        $logger->warning('The birthday channel is missing or not accessible.');
+                        break;
+                    }
+                    $user = $member['user'];
+                    $picture = drawPicture(
+                        $words['card'],
+                        cardName($member['nick'] ?? $user['global_name'] ?? null, $user['username']),
+                        dayAndMonth($words, (int) $b['day'], (int) $b['month']),
+                        (int) $b['day'],
+                        fetchAvatar(avatarUrl($b['user_id'], $user['avatar'] ?? null))
+                    );
+                    $embed = (new Embed($discord))->setColor(0xFFB454)
+                        ->setDescription(str_replace('{user}', "<@{$b['user_id']}>", $words['greeting']))
+                        ->setImage('attachment://birthday.png');
+                    // Marked first, so a restart cannot send it twice. Undone if sending fails.
+                    $settings->birthdayAnnounced($guildId, $b['user_id'], $year);
+                    $channel->sendMessage(MessageBuilder::new()->setContent("<@{$b['user_id']}>")
+                        ->setAllowedMentions(onlyMention($b['user_id']))
+                        ->addFileFromContent('birthday.png', $picture)->addEmbed($embed))->then(
+                            fn () => $logger->info('Sent a birthday greeting.'),
+                            function (Throwable $e) use ($settings, $logger, $guildId, $b): void {
+                                $logger->error('Birthday greeting failed: ' . $e->getMessage());
+                                $settings->birthdayAnnounced($guildId, $b['user_id'], (int) $b['last_year']);
+                            }
+                        );
+                }
+            } catch (Throwable $e) {
+                $logger->error('Birthday check failed: ' . $e->getMessage());
+            }
+        }
+    };
+    $loop->addTimer(5, $greet);
+    $loop->addPeriodicTimer(60, $greet);
+
     // Buttons under the rules and role messages. Only this bot's own messages can carry these IDs.
     $discord->on(Event::INTERACTION_CREATE, function (Interaction $interaction) use ($discord, $http, $reply, $logger): void {
         if ((int) $interaction->type !== Interaction::TYPE_MESSAGE_COMPONENT
@@ -370,7 +483,7 @@ $discord->on('init', function (Discord $discord) use (
         foreach ($discord->guilds as $guild) {
             $settings->sync((string) $guild->id, (string) $guild->name);
         }
-        $api('PUT', "/applications/{$appId}/commands", [welcomeCommand()]);
+        $api('PUT', "/applications/{$appId}/commands", [welcomeCommand(), birthdayCommand($words), pickCommand($words)]);
         $logger->info('Online in ' . count($discord->guilds) . ' server(s), /welcome is registered.');
     } catch (Throwable $e) {
         $logger->error('Setup failed: ' . $e->getMessage());

@@ -139,6 +139,11 @@ class Commands
                 return $text === '' ? '✅ Private message is **off**.'
                     : "✅ New members will get this privately:\n\n" . mb_substr($fill($text), 0, 1800);
 
+            case 'birthdays':
+                $channel = (string) ($o['channel'] ?? '');
+                $set('birthday_channel_id', $channel === '' ? null : $channel);
+                return $channel === '' ? '✅ Birthday greetings are **off**.' : "✅ Birthday greetings will go to <#{$channel}>.";
+
             case 'goodbye':
                 $channel = (string) ($o['channel'] ?? '');
                 $text = typedText($o['text'] ?? '');
@@ -204,9 +209,10 @@ class Commands
                     . '**Automatic role:** ' . ($row['auto_role_id'] ? "<@&{$row['auto_role_id']}>" : 'Off') . "\n"
                     . '**Private message:** ' . $on(!empty($row['dm_message'])) . "\n"
                     . '**Goodbye:** ' . ($row['goodbye_channel_id'] ? $channel($row['goodbye_channel_id']) : 'Off') . "\n"
+                    . '**Birthdays:** ' . ($row['birthday_channel_id'] ? $channel($row['birthday_channel_id']) : 'Off') . "\n"
                     . '**Message:** ' . mb_substr((string) $row['welcome_message'], 0, 1000) . "\n\n"
                     . "`/welcome channel` `message` `card` `test` `enable` `disable`\n"
-                    . "`/welcome autorole` `rules` `roles` `dm` `goodbye`\n"
+                    . "`/welcome autorole` `rules` `roles` `dm` `goodbye` `birthdays`\n"
                     . '**Placeholders:** `{user}` `{username}` `{server}` `{count}`';
         }
     }

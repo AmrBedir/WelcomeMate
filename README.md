@@ -21,6 +21,8 @@ A Discord bot you host yourself. It greets new members with a picture, gives the
 - **Rules** with an accept button that gives a role.
 - **Role buttons**, up to 10, that members press to add or remove a role.
 - **Private message** to new members, and a **goodbye** message.
+- **Birthdays**: members save their day and get a greeting with a picture.
+- **Random picks**: who pays, or what to watch.
 - **Many servers** from one copy, each with its own settings.
 
 ## Install
@@ -105,8 +107,26 @@ Everything is under `/welcome`. By default only members with **Manage Server** c
 | `/welcome roles` | Post role buttons |
 | `/welcome dm` | Private message for new members. Leave empty to turn off |
 | `/welcome goodbye` | Message when someone leaves. Leave empty to turn off |
+| `/welcome birthdays` | Channel for birthday greetings. Leave empty to turn off |
+
+Everyone can use these. With `LANGUAGE=ar` they have Arabic names and replies.
+
+| Command | Arabic | What it does |
+|---|---|---|
+| `/birthday set`, `remove`, `list` | `/عيد-ميلاد` `سجل` `امسح` `القائمة` | Save, forget or list birthdays |
+| `/pick` | `/اختار` | Pick from choices you type, or a member. In a voice channel it picks from the people there |
+
+Set `TIMEZONE` and `BIRTHDAY_HOUR` in `.env` to choose when greetings go out.
 
 Texts can use `{user}`, `{username}`, `{server}` and `{count}`. Type `\n` for a new line.
+
+## Updating
+
+```bash
+git pull && composer install --no-dev
+```
+
+If you installed a version before 1.2.0, also import `upgrade-1.2.sql` once.
 
 ## Safety
 
@@ -118,7 +138,7 @@ Texts can use `{user}`, `{username}`, `{server}` and `{count}`. Type `\n` for a 
 
 ## What it stores
 
-The database holds each server's ID, name and settings. `storage/` holds a week of logs and hashed records of the last 200 joins, so nobody is welcomed twice. Avatars are downloaded to draw the picture and are not saved. Logs can contain Discord IDs inside error messages.
+The database holds each server's ID, name and settings, and the day and month of birthdays that members choose to save. `/birthday remove` deletes one, and it is deleted if its owner has left when the day comes. `storage/` holds a week of logs and hashed records of the last 200 joins, so nobody is welcomed twice. Avatars are downloaded to draw the picture and are not saved. Logs can contain Discord IDs inside error messages.
 
 ## Troubleshooting
 

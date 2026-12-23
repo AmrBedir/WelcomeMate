@@ -53,6 +53,14 @@ function fitText(string $text, string $font, int $size, int $min, int $width): a
 /** @return string PNG bytes */
 function drawCard(string $name, string $serverName, int $memberNumber, ?string $avatarBytes): string
 {
+    $server = cardText($serverName);
+    $title = $server === '' ? 'Welcome' : "Welcome to {$server}";
+    return drawPicture($title, $name, 'Member #' . number_format($memberNumber), $memberNumber, $avatarBytes);
+}
+
+/** @return string PNG bytes. $number is drawn as squares, in binary. */
+function drawPicture(string $title, string $name, string $footer, int $number, ?string $avatarBytes): string
+{
     $s = 2; // drawn at double size, then reduced for smooth edges
     [$w, $h] = [1000 * $s, 340 * $s];
     $im = imagecreatetruecolor($w, $h);
@@ -86,22 +94,22 @@ function drawCard(string $name, string $serverName, int $memberNumber, ?string $
 
     // Text
     $x = 320 * $s;
-    $server = cardText($serverName);
-    [$line, $size, $font] = fitText($server === '' ? 'Welcome' : "Welcome to {$server}", CARD_FONT_TEXT, 24 * $s, 16 * $s, 480 * $s);
+    [$line, $size, $font] = fitText(cardText($title), CARD_FONT_TEXT, 24 * $s, 16 * $s, 480 * $s);
     imagettftext($im, $size, 0, $x, 118 * $s, $muted, $font, $line);
     [$line, $size, $font] = fitText($name, CARD_FONT_BOLD, 50 * $s, 26 * $s, 480 * $s);
     imagettftext($im, $size, 0, $x, 190 * $s, $white, $font, $line);
-    imagettftext($im, 24 * $s, 0, $x, 246 * $s, $amber, CARD_FONT_TEXT, 'Member #' . number_format($memberNumber));
+    [$line, $size, $font] = fitText(cardText($footer), CARD_FONT_TEXT, 24 * $s, 16 * $s, 480 * $s);
+    imagettftext($im, $size, 0, $x, 246 * $s, $amber, $font, $line);
 
-    // Member number as bits, most significant first: 4 per row, 8 or 16 bits
-    $bits = $memberNumber > 255 ? 16 : 8;
+    // The number as bits, most significant first: 4 per row, 8 or 16 bits
+    $bits = $number > 255 ? 16 : 8;
     $cell = 26 * $s;
     $gap = 8 * $s;
     $rows = intdiv($bits, 4);
     $left = 840 * $s;
     $top = intdiv($h - ($rows * $cell + ($rows - 1) * $gap), 2);
     for ($i = 0; $i < $bits; $i++) {
-        $on = ($memberNumber >> ($bits - 1 - $i)) & 1;
+        $on = ($number >> ($bits - 1 - $i)) & 1;
         $px = $left + ($i % 4) * ($cell + $gap);
         $py = $top + intdiv($i, 4) * ($cell + $gap);
         imagefilledrectangle($im, $px, $py, $px + $cell, $py + $cell, $on ? $amber : $off);

@@ -3,6 +3,7 @@ declare(strict_types=1);
 require __DIR__ . '/../src/lib.php';
 require __DIR__ . '/../src/commands.php';
 require __DIR__ . '/../src/card.php';
+require __DIR__ . '/../src/extras.php';
 $fail = 0;
 function ok(string $n, bool $v): void { global $fail; echo $v ? "ok   " : "FAIL ", $n, "\n"; $fail += $v ? 0 : 1; }
 $t = tempnam(sys_get_temp_dir(), 'wm');
@@ -55,7 +56,8 @@ ok('unsafe roles refused', $p('12') && $p('13') && $p('14') && $p('15') && $p('1
 ok('needs Manage Roles', str_contains((string) $p('11', ['16']), 'Manage Roles'));
 
 $db = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-$db->exec('create table guild_settings(guild_id text, guild_name text, welcome_enabled int, welcome_channel_id text, welcome_message text, card_enabled int default 1, auto_role_id text, goodbye_channel_id text, goodbye_message text, dm_message text)');
+$db->exec('create table guild_settings(guild_id text, guild_name text, welcome_enabled int, welcome_channel_id text, welcome_message text, card_enabled int default 1, auto_role_id text, goodbye_channel_id text, goodbye_message text, dm_message text, birthday_channel_id text)');
+$db->exec('create table birthdays(guild_id text, user_id text, day int, month int, last_year int)');
 $set = new Settings(fn () => $db);
 $sent = [];
 $memberRoles = ['10' => ['10'], '7' => ['14'], '8' => ['16']];
@@ -100,4 +102,27 @@ $l->seen(1400); ok('gap remembered until restored', $l->lastSeen() === 1041 && $
 $o = new Outage($t . '.outage');
 ok('outage reported once', $o->due(1000, 1100) === null && $o->due(0, 9999) === null && $o->due(1000, 1300) === 5);
 $o->reported(1000); ok('outage ends once', $o->due(1000, 1400) === null && $o->ended(1600) === 10 && $o->ended(1600) === null);
+$run(['subcommand' => 'birthdays', 'channel' => '60']); $a = $get('birthday_channel_id'); $run(['subcommand' => 'birthdays']);
+ok('birthday channel on and off', $a === '60' && $get('birthday_channel_id') === null);
+foreach (['en', 'ar'] as $lang) {
+    $w = words($lang);
+    $names = [];
+    foreach ([birthdayCommand($w), pickCommand($w)] as $c) {
+        array_walk_recursive($c, function ($v, $k) use (&$names) { if ($k === 'name') $names[] = $v; });
+    }
+    $commandNames = array_diff($names, $w['months']);
+    ok("$lang command names are valid", $commandNames === array_filter($commandNames, fn ($x) => preg_match("/^[-_'\p{L}\p{N}]{1,32}$/u", $x)) && count(array_unique($names)) === count($names));
+}
+$at = fn (string $s) => new DateTimeImmutable($s, new DateTimeZone('Africa/Cairo'));
+$say = fn (array $o, string $u = '7') => handleBirthday($set, $w, '1', $u, $o, $at('2026-12-24 12:00'));
+ok('birthday bad date', $say(['subcommand' => 'سجل', 'اليوم' => 31, 'الشهر' => 4]) === $w['bad date'] && $set->birthdays('1') === []);
+$say(['subcommand' => 'سجل', 'اليوم' => 29, 'الشهر' => 2]); $say(['subcommand' => 'سجل', 'اليوم' => 24, 'الشهر' => 12], '8'); $say(['subcommand' => 'سجل', 'اليوم' => 1, 'الشهر' => 12], '9');
+preg_match_all('/@(\d)/', $say(['subcommand' => 'القائمة']), $order); ok('birthdays in order', $order[1] === ['8', '7', '9']);
+$due = fn (string $s) => array_column(birthdaysDue($set->birthdays('1'), $at($s), 10), 'user_id');
+ok('birthday due only after the hour', $due('2026-12-24 09:59') === [] && $due('2026-12-24 10:00') === ['8'] && $due('2026-12-25 10:00') === []);
+ok('29 February', $due('2027-02-28 10:00') === ['7'] && $due('2028-02-28 10:00') === [] && $due('2028-02-29 10:00') === ['7']);
+$set->birthdayAnnounced('1', '8', 2026); $say(['subcommand' => 'سجل', 'اليوم' => 24, 'الشهر' => 12], '8');
+ok('one greeting a year', $due('2026-12-24 11:00') === [] && $due('2027-12-24 11:00') === ['8']);
+$say(['subcommand' => 'امسح'], '8'); ok('birthday removed', count($set->birthdays('1')) === 2);
+ok('choices', splitChoices(' بيتزا، برجر ,, كشري, برجر') === ['بيتزا', 'برجر', 'كشري']);
 exit($fail ? 1 : 0);
