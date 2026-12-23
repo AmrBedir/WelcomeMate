@@ -84,4 +84,20 @@ ok('rules post', $sent[0][0] === '/channels/52/messages' && $sent[0][1]['embeds'
 $run(['subcommand' => 'roles', 'channel' => '52', 'role1' => '11', 'role2' => '16', 'role3' => '11']);
 ok('role buttons, no repeats', array_column($sent[1][1]['components'][0]['components'], 'label') === ['r11', 'r16']);
 $run(['subcommand' => 'roles', 'channel' => '52', 'role1' => '11', 'role2' => '12']); ok('role buttons refuse admin', count($sent) === 2);
+
+$hex = fn (string $t): string => implode(' ', array_map(fn (string $c): string => dechex(mb_ord($c)), mb_str_split($t)));
+ok('arabic letters join and flip', $hex(drawable('سارة')) === 'fe93 fead fe8e feb3');
+ok('arabic lam-alef', $hex(drawable('سلام')) === 'fee1 fefc feb3');
+ok('arabic with latin and digits', drawable('علي VIP 12') === 'VIP 12 ' . drawable('علي'));
+ok('latin line with arabic name', drawable('Welcome to بايت') === 'Welcome to ' . drawable('بايت'));
+ok('latin untouched', drawable('Sara (1)') === 'Sara (1)');
+ok('display name', cardName('سارة 🎉', 'sara') === 'سارة' && cardName('日本', 'x') === 'x' && cardName(null, 'x') === 'x' && cardName('🎉', 'x') === 'x');
+ok('arabic picture', getimagesizefromstring(drawCard('سارة', 'مجتمع بايت', 9, null))[0] === 1000);
+
+$l = new Connection(1000); $l->seen(1041);
+ok('steady connection', $l->lastSeen() === 1041 && !$l->isLost(1200) && $l->isLost(1342));
+$l->seen(1400); ok('gap remembered until restored', $l->lastSeen() === 1041 && $l->restored(1401) === 921 && $l->lastSeen() === 1401);
+$o = new Outage($t . '.outage');
+ok('outage reported once', $o->due(1000, 1100) === null && $o->due(0, 9999) === null && $o->due(1000, 1300) === 5);
+$o->reported(1000); ok('outage ends once', $o->due(1000, 1400) === null && $o->ended(1600) === 10 && $o->ended(1600) === null);
 exit($fail ? 1 : 0);

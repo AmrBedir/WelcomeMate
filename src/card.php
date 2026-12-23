@@ -3,20 +3,39 @@ declare(strict_types=1);
 
 /** Draws the welcome picture. The squares on the right show the member number in binary. */
 
+require_once __DIR__ . '/arabic.php';
+
 const CARD_FONT_BOLD = __DIR__ . '/../fonts/IBMPlexSans_700Bold.ttf';
 const CARD_FONT_TEXT = __DIR__ . '/../fonts/IBMPlexSans_600SemiBold.ttf';
 
-/** Keep only characters the card font can draw (Latin letters, digits, punctuation). */
+/** Keep only what the card fonts can draw: Latin and Arabic letters, digits and punctuation. */
 function cardText(string $text): string
 {
-    return trim((string) preg_replace('/\s+/u', ' ', (string) preg_replace('/[^\x{20}-\x{7E}\x{A0}-\x{17F}]/u', '', $text)));
+    $text = strtr($text, ['ک' => 'ك', 'ی' => 'ي']);
+    $text = (string) preg_replace('/[^\x{20}-\x{7E}\x{A0}-\x{17F}\x{060C}\x{061F}\x{0621}-\x{063A}\x{0640}-\x{064A}\x{0660}-\x{0669}]/u', '', $text);
+    return trim((string) preg_replace('/\s+/u', ' ', $text));
 }
 
-/** Largest size, then a shortened text if needed, that fits the width. */
+/** The display name, or the username when the fonts cannot draw all of the display name's letters. */
+function cardName(?string $displayName, string $username): string
+{
+    $letters = fn (string $t): int => (int) preg_match_all('/[\p{L}\p{N}]/u', $t);
+    $name = cardText((string) $displayName);
+    return $letters($name) > 0 && $letters($name) === $letters((string) $displayName) ? $name : $username;
+}
+
+/** Arabic text needs the Arabic cut of the same font. */
+function cardFont(string $font, string $text): string
+{
+    return hasArabic($text) ? str_replace('IBMPlexSans_', 'IBMPlexSansArabic_', $font) : $font;
+}
+
+/** Largest size, then a shortened text if needed, that fits the width. Returns text ready to draw, size and font. */
 function fitText(string $text, string $font, int $size, int $min, int $width): array
 {
+    $font = cardFont($font, $text);
     $measure = function (string $t, int $s) use ($font): int {
-        $b = imagettfbbox($s, 0, $font, $t);
+        $b = imagettfbbox($s, 0, $font, drawable($t));
         return $b[2] - $b[0];
     };
     while ($size > $min && $measure($text, $size) > $width) {
@@ -28,11 +47,11 @@ function fitText(string $text, string $font, int $size, int $min, int $width): a
         }
         $text = rtrim($text) . '...';
     }
-    return [$text, $size];
+    return [drawable($text), $size, $font];
 }
 
 /** @return string PNG bytes */
-function drawCard(string $username, string $serverName, int $memberNumber, ?string $avatarBytes): string
+function drawCard(string $name, string $serverName, int $memberNumber, ?string $avatarBytes): string
 {
     $s = 2; // drawn at double size, then reduced for smooth edges
     [$w, $h] = [1000 * $s, 340 * $s];
@@ -46,7 +65,7 @@ function drawCard(string $username, string $serverName, int $memberNumber, ?stri
     imagefilledellipse($im, $cx, $cy, $d + 20 * $s, $d + 20 * $s, $amber);
     imagefilledellipse($im, $cx, $cy, $d + 8 * $s, $d + 8 * $s, $bg);
     $src = $avatarBytes ? @imagecreatefromstring($avatarBytes) : false;
-    $name = cardText($username) ?: 'new member';
+    $name = cardText($name) ?: 'new member';
     if ($src) {
         $face = imagecreatetruecolor($d, $d);
         imagefill($face, 0, 0, imagecolorallocate($face, 0x26, 0x2B, 0x38));
@@ -59,17 +78,19 @@ function drawCard(string $username, string $serverName, int $memberNumber, ?stri
     } else {
         imagefilledellipse($im, $cx, $cy, $d, $d, $off);
         $letter = mb_strtoupper(mb_substr($name, 0, 1));
-        $b = imagettfbbox(72 * $s, 0, CARD_FONT_BOLD, $letter);
-        imagettftext($im, 72 * $s, 0, $cx - intdiv($b[0] + $b[2], 2), $cy - intdiv($b[1] + $b[7], 2), $amber, CARD_FONT_BOLD, $letter);
+        $font = cardFont(CARD_FONT_BOLD, $letter);
+        $letter = drawable($letter);
+        $b = imagettfbbox(72 * $s, 0, $font, $letter);
+        imagettftext($im, 72 * $s, 0, $cx - intdiv($b[0] + $b[2], 2), $cy - intdiv($b[1] + $b[7], 2), $amber, $font, $letter);
     }
 
     // Text
     $x = 320 * $s;
     $server = cardText($serverName);
-    [$line, $size] = fitText($server === '' ? 'Welcome' : "Welcome to {$server}", CARD_FONT_TEXT, 24 * $s, 16 * $s, 480 * $s);
-    imagettftext($im, $size, 0, $x, 118 * $s, $muted, CARD_FONT_TEXT, $line);
-    [$line, $size] = fitText($name, CARD_FONT_BOLD, 50 * $s, 26 * $s, 480 * $s);
-    imagettftext($im, $size, 0, $x, 190 * $s, $white, CARD_FONT_BOLD, $line);
+    [$line, $size, $font] = fitText($server === '' ? 'Welcome' : "Welcome to {$server}", CARD_FONT_TEXT, 24 * $s, 16 * $s, 480 * $s);
+    imagettftext($im, $size, 0, $x, 118 * $s, $muted, $font, $line);
+    [$line, $size, $font] = fitText($name, CARD_FONT_BOLD, 50 * $s, 26 * $s, 480 * $s);
+    imagettftext($im, $size, 0, $x, 190 * $s, $white, $font, $line);
     imagettftext($im, 24 * $s, 0, $x, 246 * $s, $amber, CARD_FONT_TEXT, 'Member #' . number_format($memberNumber));
 
     // Member number as bits, most significant first: 4 per row, 8 or 16 bits

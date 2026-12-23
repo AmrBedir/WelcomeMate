@@ -16,7 +16,7 @@ A Discord bot you host yourself. It greets new members with a picture, gives the
 
 *Illustration of the bot's messages. The welcome picture is real output.*
 
-- **Welcome message** with a picture showing the member's avatar, name and number. The squares spell the member number in binary.
+- **Welcome message** with a picture showing the member's avatar, name and number. The squares spell the member number in binary. Arabic names are drawn joined and right to left.
 - **Automatic role** for every new member.
 - **Rules** with an accept button that gives a role.
 - **Role buttons**, up to 10, that members press to add or remove a role.
@@ -63,7 +63,7 @@ This tests the token, the database and the picture without going online.
 * * * * * /usr/bin/php /path/to/WelcomeMate/bot.php
 ```
 
-If the bot is already running, the extra start exits at once. Many hosts kill cron jobs after 30 minutes, so the bot leaves cleanly after 29m45s and cron starts it again within a minute. Anyone who joined in between is welcomed when it returns. Change the time with `RUN_SECONDS` in `.env`.
+If the bot is already running, the extra start exits at once. Many hosts kill cron jobs after 30 minutes, so the bot leaves cleanly after 29m45s and cron starts it again within a minute. Anyone who joined in between is welcomed when it returns, and the same happens after a lost connection. Change the time with `RUN_SECONDS` in `.env`.
 
 **VPS:** set `RUN_SECONDS=0` and use a systemd service.
 
@@ -77,6 +77,16 @@ User=welcomemate
 [Install]
 WantedBy=multi-user.target
 ```
+
+### 5. Get told when it is down (optional)
+
+Put your own Discord user ID in `ALERT_USER_ID`, then try it:
+
+```bash
+php bot.php --alert
+```
+
+The bot sends you a private message after 3 minutes offline, and another when it is back. The alert is sent by the next cron start, so it needs the every-minute cron job. It cannot reach you if the host, cron or Discord itself is down, or if the token stops working.
 
 ## Commands
 
@@ -119,7 +129,7 @@ The database holds each server's ID, name and settings. `storage/` holds a week 
 | "I need the Manage Roles permission" | Give it to the bot's role in **Server Settings > Roles** |
 | "Move my role above ..." | Drag the bot's role above the roles it gives |
 | It will not restart after a crash | It waits 5 minutes from the last start. Use `php bot.php --now` to skip that |
-| A name looks shortened or missing on the picture | The picture font covers Latin letters. The message text supports every language |
+| The picture shows the username, not the display name | The fonts cover Latin and Arabic. Names in other scripts fall back to the username |
 
 ## Development
 
@@ -132,4 +142,4 @@ composer test
 
 ## License
 
-[MIT](LICENSE), made by [Amr Bedir](https://github.com/AmrBedir). Built on [DiscordPHP](https://github.com/discord-php/DiscordPHP). The IBM Plex Sans font is under the [SIL Open Font License](fonts/OFL.txt). Not affiliated with Discord.
+[MIT](LICENSE), made by [Amr Bedir](https://github.com/AmrBedir). Built on [DiscordPHP](https://github.com/discord-php/DiscordPHP). The IBM Plex Sans fonts are under the [SIL Open Font License](fonts/OFL.txt). Not affiliated with Discord.

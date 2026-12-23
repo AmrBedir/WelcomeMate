@@ -6,6 +6,7 @@ declare(strict_types=1);
  *     php bot.php           run (exits at once if another copy is running)
  *     php bot.php --now     run without the wait that follows a crash
  *     php bot.php --check   test the settings and exit, without going online
+ *     php bot.php --alert   send a test alert to ALERT_USER_ID and exit
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -76,14 +77,44 @@ if (in_array('--check', $argv, true)) {
     }
 }
 
+// Outage alerts go out as a private message. Extra cron starts send them, so they work while the bot itself is down.
+$alertUser = pick($env, ['ALERT_USER_ID']);
+$alert = function (string $text) use ($alertUser, $token): bool {
+    if ($alertUser === '') {
+        return false;
+    }
+    try {
+        $dm = discordApi('POST', '/users/@me/channels', $token, ['recipient_id' => $alertUser]);
+        discordApi('POST', "/channels/{$dm['id']}/messages", $token, ['content' => $text]);
+        return true;
+    } catch (Throwable $e) {
+        error_log('Alert not sent: ' . $e->getMessage());
+        return false;
+    }
+};
+if (in_array('--alert', $argv, true)) {
+    $sent = $alert('✅ WelcomeMate alerts are working. You will get a message here if the bot goes offline.');
+    echo $sent ? "Alert sent\n" : "Not sent. Set ALERT_USER_ID to someone who shares a server with the bot and accepts its messages.\n";
+    exit($sent ? 0 : 1);
+}
+$outage = new Outage($storage . '/outage');
+$reportOutage = function (State $state) use ($outage, $alert): void {
+    $minutes = $outage->due($state->lastAlive(), time());
+    if ($minutes !== null && $alert("⚠️ WelcomeMate has been offline for {$minutes} minutes. It keeps retrying by itself. The reason should be in storage/bot-DATE.log.")) {
+        $outage->reported($state->lastAlive());
+    }
+};
+
 // Only one copy at a time. The system releases the lock when the process ends, however it ends.
 $lock = fopen($storage . '/bot.lock', 'c');
 if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+    $reportOutage(new State($storage . '/state.json')); // running, but maybe not connected
     exit(0);
 }
 
 $state = new State($storage . '/state.json');
 if ($state->mustWait(time()) && !in_array('--now', $argv, true)) {
+    $reportOutage($state);
     exit(0);
 }
 $previousAlive = $state->lastAlive();
@@ -98,13 +129,22 @@ $discord = new Discord([
     'logger' => $logger,
 ]);
 
-$stop = function (string $why) use ($discord, $state, $logger): void {
+$connection = new Connection(time());
+$discord->on('heartbeat-ack', fn () => $connection->seen(time()));
+
+$stop = function (string $why) use ($discord, $state, $logger, $connection): void {
     $logger->info("Stopping: {$why}");
-    $state->stopped(time());
+    $state->stopped($connection->lastSeen());
     $discord->close();
 };
 
 $loop = $discord->getLoop();
+$loop->addPeriodicTimer(30, function () use ($connection, $discord, $logger): void {
+    if ($connection->isLost(time())) {
+        $logger->error('No answer from Discord for 5 minutes. Leaving, so cron can start a fresh copy.');
+        $discord->close();
+    }
+});
 // Many shared hosts kill cron jobs after 30 minutes. Leave cleanly just before that; cron starts the next run.
 $runSeconds = (int) pick($env, ['RUN_SECONDS'], '1785');
 if ($runSeconds > 0) {
@@ -139,7 +179,7 @@ $welcomeMessage = function (Discord $discord, array $row, $guild, array $m) use 
     if ((int) $row['card_enabled'] === 1) {
         try {
             $avatar = fetchAvatar(avatarUrl($m['id'], $m['avatar']));
-            $message->addFileFromContent('welcome.png', drawCard($m['username'], $name, $count, $avatar));
+            $message->addFileFromContent('welcome.png', drawCard(cardName($m['name'], $m['username']), $name, $count, $avatar));
             $embed->setImage('attachment://welcome.png');
         } catch (Throwable $e) {
             $logger->error('Picture failed, sending text only: ' . $e->getMessage());
@@ -149,7 +189,7 @@ $welcomeMessage = function (Discord $discord, array $row, $guild, array $m) use 
 };
 
 $discord->on('init', function (Discord $discord) use (
-    $settings, $state, $logger, $commands, $api, $reply, $welcomeMessage, $appId, $previousAlive, $loop
+    $settings, $state, $logger, $commands, $api, $reply, $welcomeMessage, $appId, $previousAlive, $loop, $connection, $outage, $alert
 ): void {
     $http = $discord->getHttpClient();
     $failed = fn (string $what) => fn (Throwable $e) => $logger->warning("{$what}: " . $e->getMessage());
@@ -199,6 +239,7 @@ $discord->on('init', function (Discord $discord) use (
             $welcome($guild, [
                 'id' => (string) $member->id,
                 'username' => (string) ($member->user->username ?? 'there'),
+                'name' => $member->user->global_name ?? null,
                 'avatar' => $member->user->avatar_hash ?? null,
                 'bot' => (bool) ($member->user->bot ?? false),
                 'joined' => $member->joined_at?->getTimestamp() ?? time(),
@@ -261,6 +302,7 @@ $discord->on('init', function (Discord $discord) use (
                     ->then(fn () => $channel->sendMessage($welcomeMessage($discord, $row, $guild, [
                         'id' => (string) $user->id,
                         'username' => (string) $user->username,
+                        'name' => $user->global_name,
                         'avatar' => $user->avatar_hash,
                     ])))
                     ->then(
@@ -334,14 +376,14 @@ $discord->on('init', function (Discord $discord) use (
         $logger->error('Setup failed: ' . $e->getMessage());
     }
 
-    // Welcome anyone who joined while the bot was restarting.
-    if ($previousAlive > 0 && time() - $previousAlive <= CATCH_UP_SECONDS) {
+    // Welcome anyone who joined while the bot was away. Members already welcomed are skipped.
+    $catchUp = function (int $since) use ($discord, $api, $welcome, $logger): void {
         foreach ($discord->guilds as $guild) {
             try {
                 $after = '0';
                 do {
                     $page = $api('GET', "/guilds/{$guild->id}/members?limit=1000&after={$after}");
-                    foreach (joinedSince($page, $previousAlive) as $m) {
+                    foreach (joinedSince($page, $since) as $m) {
                         $welcome($guild, $m);
                     }
                     $after = (string) (end($page)['user']['id'] ?? '0');
@@ -350,10 +392,21 @@ $discord->on('init', function (Discord $discord) use (
                 $logger->error('Catch-up failed: ' . $e->getMessage());
             }
         }
+    };
+    if ($previousAlive > 0 && time() - $previousAlive <= CATCH_UP_SECONDS) {
+        $catchUp($previousAlive);
+    }
+    $discord->on('reconnected', function () use ($connection, $catchUp, $logger): void {
+        $logger->info('Reconnected, looking for missed members.');
+        $catchUp($connection->restored(time()));
+    });
+
+    if (($minutes = $outage->ended(time())) !== null) {
+        $alert("✅ WelcomeMate is back online after about {$minutes} minutes.");
     }
 
-    $state->alive(time());
-    $loop->addPeriodicTimer(15, fn () => $state->alive(time()));
+    $state->alive($connection->lastSeen());
+    $loop->addPeriodicTimer(15, fn () => $state->alive($connection->lastSeen()));
 });
 
 $discord->run();

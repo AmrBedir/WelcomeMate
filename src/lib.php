@@ -164,6 +164,80 @@ class State
     }
 }
 
+/** Tracks the live connection, so joins missed while it was down can be found afterwards. */
+class Connection
+{
+    private int $seen;
+    private ?int $gapStart = null;
+
+    public function __construct(int $now)
+    {
+        $this->seen = $now;
+    }
+
+    /** Discord answered a heartbeat, which happens about every 41 seconds. */
+    public function seen(int $now): void
+    {
+        if ($now - $this->seen > 90) {
+            $this->gapStart ??= $this->seen;
+        }
+        $this->seen = $now;
+    }
+
+    public function lastSeen(): int
+    {
+        return $this->gapStart ?? $this->seen;
+    }
+
+    /** Back online: the time to look for missed joins from. Overlap is fine, repeats are filtered. */
+    public function restored(int $now): int
+    {
+        $from = $this->lastSeen() - 120;
+        $this->gapStart = null;
+        $this->seen = $now;
+        return $from;
+    }
+
+    public function isLost(int $now): bool
+    {
+        return $now - $this->seen > 300;
+    }
+}
+
+/** Decides when to report an outage: once when it starts, once when it ends. */
+class Outage
+{
+    public const AFTER_SECONDS = 180;
+
+    public function __construct(private string $file)
+    {
+    }
+
+    /** Minutes offline when a report is due, else null. */
+    public function due(int $lastAlive, int $now): ?int
+    {
+        return $lastAlive > 0 && $now - $lastAlive > self::AFTER_SECONDS && !is_file($this->file)
+            ? intdiv($now - $lastAlive, 60)
+            : null;
+    }
+
+    public function reported(int $lastAlive): void
+    {
+        file_put_contents($this->file, (string) $lastAlive);
+    }
+
+    /** Minutes the reported outage lasted, or null when none was reported. */
+    public function ended(int $now): ?int
+    {
+        if (!is_file($this->file)) {
+            return null;
+        }
+        $minutes = intdiv($now - (int) file_get_contents($this->file), 60);
+        unlink($this->file);
+        return $minutes;
+    }
+}
+
 function fillPlaceholders(string $message, string $userId, string $username, string $serverName, int $count): string
 {
     return strtr($message, [
@@ -215,6 +289,7 @@ function joinedSince(array $members, int $since): array
             $found[] = [
                 'id' => (string) $member['user']['id'],
                 'username' => (string) ($member['user']['username'] ?? 'there'),
+                'name' => $member['user']['global_name'] ?? null,
                 'avatar' => $member['user']['avatar'] ?? null,
                 'bot' => (bool) ($member['user']['bot'] ?? false),
                 'joined' => $joined,
@@ -307,7 +382,7 @@ function discordApi(string $method, string $path, string $token, ?array $payload
         CURLOPT_HTTPHEADER => [
             'Authorization: Bot ' . $token,
             'Content-Type: application/json',
-            'User-Agent: DiscordBot (https://github.com/AmrBedir/WelcomeMate, 1.0)',
+            'User-Agent: DiscordBot (https://github.com/AmrBedir/WelcomeMate, 1.1)',
         ],
         CURLOPT_TIMEOUT => 8,
         CURLOPT_CONNECTTIMEOUT => 3,
