@@ -92,6 +92,7 @@ ok('arabic letters join and flip', $hex(drawable('سارة')) === 'fe93 fead fe8
 ok('arabic lam-alef', $hex(drawable('سلام')) === 'fee1 fefc feb3');
 ok('arabic with latin and digits', drawable('علي VIP 12') === 'VIP 12 ' . drawable('علي'));
 ok('latin line with arabic name', drawable('Welcome to بايت') === 'Welcome to ' . drawable('بايت'));
+ok('arabic date', drawable('24 يناير') === drawable('يناير') . ' 24');
 ok('latin untouched', drawable('Sara (1)') === 'Sara (1)');
 ok('display name', cardName('سارة 🎉', 'sara') === 'سارة' && cardName('日本', 'x') === 'x' && cardName(null, 'x') === 'x' && cardName('🎉', 'x') === 'x');
 ok('arabic picture', getimagesizefromstring(drawCard('سارة', 'مجتمع بايت', 9, null))[0] === 1000);

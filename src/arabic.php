@@ -60,8 +60,9 @@ function drawable(string $text): string
         ($c >= 0x660 && $c <= 0x669) || preg_match('/[\p{L}\p{N}]/u', mb_chr($c)) === 1 => 'L',
         default => '',
     }, $codes);
-    $strong = array_values(array_filter($side));
-    $base = $strong[0];
+    // The first letter sets the direction of the line. Digits do not.
+    preg_match('/\p{L}/u', $text, $first);
+    $base = hasArabic($first[0]) ? 'R' : 'L';
 
     // Spaces and punctuation follow their neighbours when both agree, else the whole line.
     $n = count($codes);
