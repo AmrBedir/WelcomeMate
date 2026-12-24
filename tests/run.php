@@ -4,6 +4,7 @@ require __DIR__ . '/../src/lib.php';
 require __DIR__ . '/../src/commands.php';
 require __DIR__ . '/../src/card.php';
 require __DIR__ . '/../src/extras.php';
+require __DIR__ . '/../src/light.php';
 $fail = 0;
 function ok(string $n, bool $v): void { global $fail; echo $v ? "ok   " : "FAIL ", $n, "\n"; $fail += $v ? 0 : 1; }
 $t = tempnam(sys_get_temp_dir(), 'wm');
@@ -126,4 +127,64 @@ $set->birthdayAnnounced('1', '8', 2026); $say(['subcommand' => 'سجل', 'الي
 ok('one greeting a year', $due('2026-12-24 11:00') === [] && $due('2027-12-24 11:00') === ['8']);
 $say(['subcommand' => 'امسح'], '8'); ok('birthday removed', count($set->birthdays('1')) === 2);
 ok('choices', splitChoices(' بيتزا، برجر ,, كشري, برجر') === ['بيتزا', 'برجر', 'كشري']);
+// Light mode, with a stand-in for Discord
+$db->exec('delete from guild_settings');
+$db->exec('delete from birthdays');
+$dir = sys_get_temp_dir() . '/wm' . bin2hex(random_bytes(4));
+mkdir($dir);
+$person = fn (string $id, string $joined, bool $bot = false) => ['user' => ['id' => $id, 'username' => "u$id", 'avatar' => null, 'bot' => $bot], 'joined_at' => $joined, 'roles' => []];
+$people = [$person('7', '2026-01-01T00:00:00Z'), $person('8', '2026-01-02T00:00:00Z'), $person('10', '2026-01-01T00:00:00Z', true)];
+$calls = [];
+$fail429 = false;
+$fake = function (string $m, string $path, ?array $body = null) use (&$calls, &$people, &$fail429, $roles): array {
+    if ($m !== 'GET') { $calls[] = [$m, $path, $body]; return ['id' => '900']; }
+    if ($fail429) throw new RuntimeException('Discord HTTP 500: down');
+    return match (true) {
+        $path === '/users/@me/guilds' => [['id' => '1', 'name' => 'S']],
+        str_contains($path, '/members?') => $people,
+        str_ends_with($path, '/roles') => [...$roles, ['id' => '222222222222222222', 'name' => 'Web', 'position' => 1, 'permissions' => '0'], ['id' => '333333333333333333', 'name' => 'Boss', 'position' => 1, 'permissions' => '8']],
+        str_contains($path, '/voice-states/') => throw new RuntimeException('Discord HTTP 404: Unknown Voice State'),
+        default => ['id' => '1', 'name' => 'S', 'owner_id' => '7', 'approximate_member_count' => 3],
+    };
+};
+$logs = [];
+$light = new LightBot($set, $fake, function (string $p, array $m, string $png) use (&$calls) { $calls[] = ['UPLOAD', $p, $m]; }, function (string $l, string $t) use (&$logs) { $logs[] = $t; }, $w, '10', $dir);
+$noon = $at('2026-12-24 12:00');
+$tick = function (string $time = '2026-12-24 12:00') use ($light, $at, &$calls): array { $calls = []; $light->tick($at($time), 10, 0); return array_map(fn ($c) => "$c[0] $c[1]", $calls); };
+ok('first run greets nobody', $tick() === [] && count($light->known('1')) === 3);
+foreach (['welcome_enabled' => '1', 'welcome_channel_id' => '50', 'welcome_message' => 'hi {user} {count}', 'auto_role_id' => '11', 'goodbye_channel_id' => '51', 'dm_message' => 'yo'] as $k => $v) $set->set('1', $k, $v);
+ok('nothing new, nothing sent', $tick() === []);
+$people[] = $person('9', '2026-12-24T09:59:00Z');
+ok('new member gets welcome, role and private message', $tick() === ['UPLOAD /channels/50/messages', 'PUT /guilds/1/members/9/roles/11', 'POST /users/@me/channels', 'POST /channels/900/messages'] && $calls[0][2]['embeds'][0]['description'] === 'hi <@9> 4');
+ok('welcomed once', $tick() === []);
+$people[3]['joined_at'] = '2026-12-24T10:00:30Z'; ok('leaving and rejoining counts as new', count($tick()) === 4);
+$people[] = $person('12', '2026-12-24T10:01:00Z', true); ok('bots get no role or private message', $tick() === ['UPLOAD /channels/50/messages']);
+$set->set('1', 'auto_role_id', '12'); $people[] = $person('13', '2026-12-24T10:02:00Z'); ok('admin role is never given', !array_filter($tick(), fn ($c) => str_contains($c, '/roles/')));
+array_pop($people); ok('goodbye', $tick() === ['POST /channels/51/messages'] && str_contains($calls[0][2]['embeds'][0]['description'], 'u13'));
+$fail429 = true; try { $tick(); ok('outage stops the run', false); } catch (RuntimeException) { ok('outage stops the run', $calls === [] && count($light->known('1')) === 5); } $fail429 = false;
+$set->set('1', 'birthday_channel_id', '60'); $set->saveBirthday('1', '8', 24, 12); $set->saveBirthday('1', '99', 24, 12);
+ok('birthday greeting once, and left members forgotten', $tick() === ['UPLOAD /channels/60/messages'] && $tick() === [] && count($set->birthdays('1')) === 1);
+
+$ask = function (array $body) use ($light, $noon): array { [$first, $work] = $light->answer(json_encode($body + ['guild_id' => '1', 'member' => ['user' => ['id' => '7', 'username' => 'u7'], 'roles' => ['222222222222222222']]]), $noon); return [$first, $work ? $work() : null]; };
+$command = fn (string $name, array $options = []) => $ask(['type' => 2, 'data' => ['name' => $name, 'options' => $options]]);
+$opt = fn (string $n, mixed $v) => ['name' => $n, 'type' => 3, 'value' => $v];
+$press = fn (string $id) => $ask(['type' => 3, 'data' => ['custom_id' => $id]]);
+ok('ping', $light->answer('{"type":1}', $noon) === [['type' => 1], null]);
+[$a, $b] = $command('welcome', [['name' => 'status', 'type' => 1]]); ok('status is private', $a['type'] === 5 && $a['data']['flags'] === 64 && str_contains($b['content'], 'WelcomeMate'));
+$calls = []; [, $b] = $command('welcome', [['name' => 'test', 'type' => 1]]); ok('test sends the welcome', $calls[0][1] === '/channels/50/messages' && str_starts_with($b['content'], '✅'));
+[$a] = $command($w['pick'], [$opt($w['choices'], 'a, b')]); ok('pick from choices', $a['type'] === 4 && preg_match('/\*\*[ab]\*\*/', $a['data']['content']) === 1);
+[$a, $b] = $command($w['pick']); ok('pick a person, never a bot', !isset($a['data']->flags) && preg_match('/<@[789]>/', $b['content']) === 1);
+[$a, $b] = $command($w['birthday'], [['name' => $w['set'], 'type' => 1, 'options' => [$opt($w['day'], 3), $opt($w['month'], 5)]]]); ok('birthday saved', str_contains($b['content'], '3 مايو'));
+$calls = []; [, $b] = $press('wm:toggle:222222222222222222'); ok('role button removes', $calls[0][0] === 'DELETE' && str_contains($b['content'], 'Web'));
+$calls = []; [, $b] = $press('wm:accept:333333333333333333'); ok('role button refuses admin', $calls === [] && str_starts_with($b['content'], '❌'));
+[$a] = $light->answer('{"type":2,"data":{"name":"welcome"}}', $noon); ok('private messages refused', $a['type'] === 4);
+writeLog($dir, 'INFO', 'x'); ok('log', str_contains(file_get_contents(glob("$dir/bot-*.log")[0]), 'INFO: x'));
+loadSodium(dirname(__DIR__));
+$pair = sodium_crypto_sign_keypair(); $key = bin2hex(sodium_crypto_sign_publickey($pair));
+$sig = bin2hex(sodium_crypto_sign_detached('1000{"type":1}', sodium_crypto_sign_secretkey($pair)));
+ok('signature accepted', signedByDiscord('{"type":1}', $sig, '1000', $key, 1100));
+ok('bad signatures refused', !signedByDiscord('{"type":2}', $sig, '1000', $key, 1100) && !signedByDiscord('{"type":1}', $sig, '1000', $key, 1400)
+    && !signedByDiscord('{"type":1}', '', '', $key, 1100) && !signedByDiscord('{"type":1}', $sig, '1000', '', 1100) && !signedByDiscord('{"type":1}', strrev($sig), '1000', $key, 1100));
+ok('bot id', botId(rtrim(base64_encode('123456789012345678'), '=') . '.a.b') === '123456789012345678');
+array_map('unlink', glob("$dir/*")); rmdir($dir);
 exit($fail ? 1 : 0);

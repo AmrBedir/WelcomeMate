@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-FFB454)](LICENSE)
 ![PHP 8.2+](https://img.shields.io/badge/PHP-8.2%2B-777BB4)
 
-A Discord bot you host yourself. It greets new members with a picture, gives them a role, posts your rules with an accept button, and lets people pick their own roles. It is plain PHP and MySQL, and it is built to run on cheap shared hosting with nothing but a cron job.
+A Discord bot you host yourself. It greets new members with a picture, gives them a role, posts your rules with an accept button, and lets people pick their own roles. It is plain PHP and MySQL, and it is built to run on cheap shared hosting, without a process that stays open.
 
 [اقرأ بالعربية](README.ar.md)
 
@@ -49,15 +49,46 @@ cp .env.example .env
 
 Fill in `.env`, then import `schema.sql` into your database.
 
-### 3. Check it
+### 3. Choose how it runs
 
-```bash
-php bot.php --check
-```
+| | Light mode | Always on |
+|---|---|---|
+| Files | `tick.php` and `interactions.php` | `bot.php` |
+| Processes | One, for a second or two each minute | One that stays open |
+| Welcome arrives | Within a minute | At once |
+| Bot shows as | Offline, but commands work | Online |
+| Needs | Cron and an HTTPS site | Cron, or a VPS |
 
-This tests the token, the database and the picture without going online.
+Pick light mode on shared hosting that limits processes. Do not run both.
 
-### 4. Keep it running
+#### Light mode
+
+It needs the PHP sodium extension, or `composer install --no-dev` when the host does not have it.
+
+1. Test the settings: `php tick.php --check`
+2. In a public web folder, create a file, for example `discord.php`, that loads the real one:
+
+   ```php
+   <?php require '/path/to/WelcomeMate/interactions.php';
+   ```
+
+3. Register the commands. Discord tests the address before it accepts it.
+
+   ```bash
+   php tick.php --setup https://example.com/discord.php
+   ```
+
+4. Add a cron job:
+
+   ```cron
+   * * * * * /usr/bin/php /path/to/WelcomeMate/tick.php
+   ```
+
+The first run only learns who is already in the server. Run step 3 again after you change `LANGUAGE` or update the bot. To go back to always on, run `php tick.php --stop`.
+
+#### Always on
+
+Test the settings with `php bot.php --check`.
 
 **Shared hosting:** add a cron job that runs every minute.
 
@@ -80,7 +111,7 @@ User=welcomemate
 WantedBy=multi-user.target
 ```
 
-### 5. Get told when it is down (optional)
+### 4. Get told when it is down (optional)
 
 Put your own Discord user ID in `ALERT_USER_ID`, then try it:
 
@@ -88,7 +119,7 @@ Put your own Discord user ID in `ALERT_USER_ID`, then try it:
 php bot.php --alert
 ```
 
-The bot sends you a private message after 3 minutes offline, and another when it is back. The alert is sent by the next cron start, so it needs the every-minute cron job. It cannot reach you if the host, cron or Discord itself is down, or if the token stops working.
+The bot sends you a private message after 3 minutes offline, and another when it is back. In always-on mode the alert comes from the next cron start, so it needs the every-minute cron job and a host that lets a second copy start. It cannot reach you if the host, cron or Discord itself is down, or if the token stops working.
 
 ## Commands
 
@@ -138,13 +169,13 @@ If you installed a version before 1.2.0, also import `upgrade-1.2.sql` once.
 
 ## What it stores
 
-The database holds each server's ID, name and settings, and the day and month of birthdays that members choose to save. `/birthday remove` deletes one, and it is deleted if its owner has left when the day comes. `storage/` holds a week of logs and hashed records of the last 200 joins, so nobody is welcomed twice. Avatars are downloaded to draw the picture and are not saved. Logs can contain Discord IDs inside error messages.
+The database holds each server's ID, name and settings, and the day and month of birthdays that members choose to save. `/birthday remove` deletes one, and it is deleted if its owner has left when the day comes. `storage/` holds a week of logs and hashed records of the last 200 joins, so nobody is welcomed twice. Light mode also keeps the current member list there: ID, username, join time. Avatars are downloaded to draw the picture and are not saved. Logs can contain Discord IDs inside error messages.
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| Bot is offline | Run `php bot.php --check`, then read `storage/bot-DATE.log` |
+| Bot is offline | Normal in light mode. Otherwise run `php bot.php --check`, then read `storage/bot-DATE.log` |
 | It connects but nobody is welcomed | Turn on **Server Members Intent**, then run `/welcome status` |
 | "I need the Manage Roles permission" | Give it to the bot's role in **Server Settings > Roles** |
 | "Move my role above ..." | Drag the bot's role above the roles it gives |

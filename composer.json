@@ -3,7 +3,12 @@
     "description": "Self-hosted Discord welcome bot in plain PHP that also runs on shared hosting.",
     "type": "project",
     "license": "MIT",
-    "authors": [{ "name": "Amr Bedir", "homepage": "https://github.com/AmrBedir" }],
+    "authors": [
+        {
+            "name": "Amr Bedir",
+            "homepage": "https://github.com/AmrBedir"
+        }
+    ],
     "require": {
         "php": ">=8.2",
         "ext-curl": "*",
@@ -11,9 +16,20 @@
         "ext-mbstring": "*",
         "ext-pdo_mysql": "*",
         "monolog/monolog": "^3.10",
+        "paragonie/sodium_compat": "^2.6",
         "team-reflex/discord-php": "^10.45"
     },
-    "suggest": { "ext-pcntl": "Stops the bot cleanly on SIGTERM" },
-    "scripts": { "test": "php tests/run.php" },
-    "config": { "platform": { "php": "8.2.0" }, "sort-packages": true }
+    "suggest": {
+        "ext-pcntl": "Stops the bot cleanly on SIGTERM",
+        "ext-sodium": "Needed by tick.php mode, to check that requests come from Discord"
+    },
+    "scripts": {
+        "test": "php tests/run.php"
+    },
+    "config": {
+        "platform": {
+            "php": "8.2.0"
+        },
+        "sort-packages": true
+    }
 }

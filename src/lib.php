@@ -404,7 +404,7 @@ function welcomeCommand(): array
     ];
 }
 
-function discordApi(string $method, string $path, string $token, ?array $payload = null): array
+function discordApi(string $method, string $path, string $token, ?array $payload = null, int $tries = 1): array
 {
     $ch = curl_init('https://discord.com/api/v10' . $path);
     curl_setopt_array($ch, [
@@ -413,7 +413,7 @@ function discordApi(string $method, string $path, string $token, ?array $payload
         CURLOPT_HTTPHEADER => [
             'Authorization: Bot ' . $token,
             'Content-Type: application/json',
-            'User-Agent: DiscordBot (https://github.com/AmrBedir/WelcomeMate, 1.2)',
+            'User-Agent: DiscordBot (https://github.com/AmrBedir/WelcomeMate, 1.3)',
         ],
         CURLOPT_TIMEOUT => 8,
         CURLOPT_CONNECTTIMEOUT => 3,
@@ -427,6 +427,10 @@ function discordApi(string $method, string $path, string $token, ?array $payload
         throw new RuntimeException('Discord request failed: ' . curl_error($ch));
     }
     $decoded = json_decode($body, true);
+    if ($status === 429 && $tries < 3 && ($wait = (float) ($decoded['retry_after'] ?? 99)) <= 5) {
+        usleep((int) ($wait * 1_000_000) + 50_000); // Discord says how long to wait
+        return discordApi($method, $path, $token, $payload, $tries + 1);
+    }
     if ($status < 200 || $status >= 300) {
         throw new RuntimeException("Discord HTTP {$status}: " . ($decoded['message'] ?? 'unknown error'));
     }

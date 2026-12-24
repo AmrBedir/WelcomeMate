@@ -16,9 +16,9 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          extensions: curl, gd, mbstring, pdo_mysql, pdo_sqlite, pcntl
+          extensions: curl, gd, mbstring, pdo_mysql, pdo_sqlite, pcntl, sodium
           coverage: none
       - run: composer validate --strict
       - run: composer install --no-progress --prefer-dist
-      - run: for f in bot.php src/*.php tests/*.php; do php -l "$f"; done
+      - run: for f in *.php src/*.php tests/*.php; do php -l "$f"; done
       - run: composer test
