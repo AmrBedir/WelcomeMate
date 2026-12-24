@@ -53,9 +53,15 @@ function loadSodium(string $root): bool
 /** Only Discord can sign a request with the private key that matches $key. Old requests are refused too. */
 function signedByDiscord(string $body, string $signature, string $timestamp, string $key, int $now): bool
 {
-    return preg_match('/^[0-9a-f]{128}$/iD', $signature) && preg_match('/^[0-9a-f]{64}$/iD', $key)
-        && ctype_digit($timestamp) && abs($now - (int) $timestamp) <= 300
-        && sodium_crypto_sign_verify_detached((string) hex2bin($signature), $timestamp . $body, (string) hex2bin($key));
+    if (!preg_match('/^[0-9a-f]{128}$/iD', $signature) || !preg_match('/^[0-9a-f]{64}$/iD', $key)
+        || !ctype_digit($timestamp) || abs($now - (int) $timestamp) > 300) {
+        return false;
+    }
+    try {
+        return sodium_crypto_sign_verify_detached((string) hex2bin($signature), $timestamp . $body, (string) hex2bin($key));
+    } catch (SodiumException) {
+        return false; // the plain PHP version throws on some forged signatures
+    }
 }
 
 /** The bot's own user ID is the first part of its token. */
